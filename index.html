@@ -903,7 +903,8 @@ ul.note.tight { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; } ul.note
 
   /* keep content, the AI button and messages clear of the bottom bar */
   .pg { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
-  .ai-fab { right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); height: 42px; padding: 0 14px 0 12px; }
+  .ai-fab { right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); height: 42px; padding: 0 14px 0 12px; transition: opacity .2s; }
+  body.nav-open .ai-fab { opacity: 0; visibility: hidden; pointer-events: none; }
   #toasts { left: 12px; right: 12px; width: auto; max-width: none; bottom: calc(126px + env(safe-area-inset-bottom)); }
 
   /* Cote live on a phone: odds go on their own line under the teams */
@@ -3224,8 +3225,8 @@ function renderShell() {
       </header>
       <div id="page" class="pg"></div>
     </main>
+    <div class="nav-bd" id="navBd"></div><nav class="mnav" id="mNav" aria-label="Pagini principale"></nav>
   </div>
-  <div class="nav-bd" id="navBd"></div><nav class="mnav" id="mNav" aria-label="Pagini principale"></nav>
   <div class="srch-dd hidden" id="bellDd" style="position:fixed;top:62px;right:70px;left:auto;width:400px"></div>
   <button class="ai-fab" id="aiFab">${icon('ai', 18)}Ask AI</button>`;
   $('#hdAi').onclick = () => AI.toggle(); $('#aiFab').onclick = () => AI.toggle();
@@ -3233,7 +3234,9 @@ function renderShell() {
   $('#ctaTrade').onclick = () => { if (curWorld === 'sport') { BETS.openSlip(); return; } if (curPage === 'markets') { const el = $('#tpQty'); if (el) el.focus(); } else location.hash = '#markets'; };
   $('#addShort').onclick = addShortcut;
   // phone: the menu button and the bottom bar's "Meniu" open the sidebar as a drawer; a tap outside, Escape or a page change closes it
-  const navOpen = (v) => document.body.classList.toggle('nav-open', v);
+  // the drawer, its backdrop and the bottom bar live inside .app (one stacking context), so the backdrop can never cover the drawer;
+  // opening it closes anything that floats above .app (Ask AI panel, alerts dropdown)
+  const navOpen = (v) => { document.body.classList.toggle('nav-open', v); if (v) { if ($('.ai-dr.open')) AI.toggle(false); $('#bellDd').classList.add('hidden'); } };
   $('#mMenu').onclick = () => navOpen(!document.body.classList.contains('nav-open'));
   $('#navBd').onclick = () => navOpen(false);
   $('.sb').addEventListener('click', (e) => { if (e.target.closest('a, button')) navOpen(false); });
@@ -10508,7 +10511,7 @@ const AI = (() => {
     const a = e.target.closest('[data-act]'); if (!a) return; const [mi, ci] = a.dataset.card.split(':').map(Number); const card = hist[mi]?.cards?.[ci]; if (!card) return;
     await Agent.cardAction(card, a.dataset.act); LS.set(histKey(histW), hist); renderMsgs();
   }
-  function toggle(force) { ensureDrawer(); const open = force ?? !dr.classList.contains('open'); dr.classList.toggle('open', open); if (open) { syncWorld(); worldUI(); renderMsgs(); setTimeout(() => $('#aiTxt', dr).focus(), 60); } }
+  function toggle(force) { ensureDrawer(); const open = force ?? !dr.classList.contains('open'); dr.classList.toggle('open', open); if (open) { document.body.classList.remove('nav-open'); syncWorld(); worldUI(); renderMsgs(); setTimeout(() => $('#aiTxt', dr).focus(), 60); } }
   function ask(text) { toggle(true); $('#aiTxt', dr).value = text; send(); }
   async function send() {
     const ta = $('#aiTxt', dr); const q = ta.value.trim(); if (!q || busy) return; ta.value = '';
