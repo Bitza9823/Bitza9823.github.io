@@ -10346,7 +10346,8 @@ const AI_PROVIDERS = {
   custom: { name: 'Alt endpoint compatibil OpenAI', base: '', model: '' },
 };
 const AI = (() => {
-  let dr = null, busy = false, ctrl = null; const ctxOn = { market: true, overview: false, portfolio: false, match: true, bets: true, value: false };
+  /* Piețe starts from the general market + my portfolio; a market named in the question is added on its own (no default "current chart" market) */
+  let dr = null, busy = false, ctrl = null; const ctxOn = { overview: true, portfolio: true, match: true, bets: true, value: false, ...LS.get('ai:ctx', {}) }; delete ctxOn.market;
   /* separate conversations for the two worlds (trading / sport) */
   const isSp = () => typeof World !== 'undefined' && World.cur === 'sport';
   const histKey = (w) => (w === 'sport' ? 'ai:chat:sp' : 'ai:chat');
@@ -10356,7 +10357,7 @@ const AI = (() => {
   const prov = () => AI_PROVIDERS[S.ai.provider] || AI_PROVIDERS.auto;
   const ready = () => prov().nokey || !!S.ai.key;
   const model = () => S.ai.model || prov().model;
-  function sys() { return `Ești Orion AI, analist de piață și asistent integrat într-un terminal de trading personal (date live Binance USD-M — crypto, acțiuni, metale, indici, forex — plus Hyperliquid, Deribit, Bybit, OKX, Coinbase). Răspunzi în limba ${S.ai.lang || 'română'}, concis și concret. Folosește cifrele exacte din CONTEXT și din rezultatele uneltelor și spune clar când datele nu acoperă întrebarea — nu inventa prețuri, știri sau evenimente. Oferă analiză, niveluri și scenarii (bull/bear, cu punct de invalidare), nu sfaturi financiare personalizate și nu promite profituri; amintește riscul când e vorba de leverage. Formatează cu titluri scurte și bullet-uri. Ora curentă: ${new Date().toLocaleString('ro-RO')}.`; }
+  function sys() { return `Ești Orion AI, analist de piață și asistent integrat într-un terminal de trading personal (date live Binance USD-M — crypto, acțiuni, metale, indici, forex — plus Hyperliquid, Deribit, Bybit, OKX, Coinbase). Răspunzi în limba ${S.ai.lang || 'română'}, concis și concret. Folosește cifrele exacte din CONTEXT și din rezultatele uneltelor și spune clar când datele nu acoperă întrebarea — nu inventa prețuri, știri sau evenimente. Oferă analiză, niveluri și scenarii (bull/bear, cu punct de invalidare), nu sfaturi financiare personalizate și nu promite profituri; amintește riscul când e vorba de leverage. Implicit primești în CONTEXT piața generală (toate piețele: crypto, acțiuni, metale și energie, indici) și portofoliul utilizatorului. Când întrebarea numește o monedă sau un activ, datele lui detaliate sunt tot în CONTEXT; dacă lipsesc, ia-le cu uneltele quote sau analyze. Nu presupune că întrebarea e despre Bitcoin dacă utilizatorul nu l-a numit. Formatează cu titluri scurte și bullet-uri. Ora curentă: ${new Date().toLocaleString('ro-RO')}.`; }
   const errOf = async (res) => { let t = ''; try { t = await res.text(); } catch { /* */ } let msg = t; try { const j = JSON.parse(t); msg = j.error?.message || j.error || j.message || j.detail || t; if (typeof msg === 'object') msg = JSON.stringify(msg); if (Array.isArray(j)) msg = j[0]?.error?.message || t; } catch { /* */ } const e = new Error(`${res.status}: ${String(msg).slice(0, 220)}`); e.status = res.status; return e; };
   const clean = (t) => String(t || '').replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').replace(/^\s+/, '');
   const ep = (base) => (/\/openai$/.test(base) ? base : base.replace(/\/$/, '') + '/chat/completions');
@@ -10445,12 +10446,28 @@ const AI = (() => {
     const ps = Paper.st.pos[sym]; if (ps) lines.push(`Poziția mea paper: ${ps.side} ${fmtQty(ps.qty, sym)} @ ${fmtP(ps.entry, m.pd)}, ${ps.lev}x, PnL ${fmtMoney(Paper.upnl(ps))}, TP ${ps.tp || '—'}, SL ${ps.sl || '—'}`);
     return lines.join('\n');
   }
+  const CMD_NAME = { XAU: 'aur', XAG: 'argint', XPT: 'platină', XPD: 'paladiu', COPPER: 'cupru', CL: 'petrol WTI', BZ: 'petrol Brent', NATGAS: 'gaze naturale' };
+  /* every market at a glance: crypto (top by volume, breadth, movers, funding extremes) plus stocks, metals & energy, indices, forex */
   async function overviewCtx() {
-    const lines = ['PIAȚA GENERALĂ']; const g = (p) => p.catch(() => null);
-    const [f, cg, t] = await Promise.all([g(API.fng(8)), g(API.cgGlobal()), g(API.tickers())]);
+    const g = (p) => p.catch(() => null);
+    const [f, cg, t, pm, ms] = await Promise.all([g(API.fng(8)), g(API.cgGlobal()), g(API.tickers()), g(API.premium()), g(API.markets())]);
+    const lines = [`PIAȚA GENERALĂ — toate piețele (Binance USD-M: crypto, acțiuni, metale și energie, indici și ETF, forex) — ${new Date().toLocaleString('ro-RO')}`];
     if (f?.length) lines.push(`Fear & Greed ${f[f.length - 1].v}/100 (${f[f.length - 1].cls}), acum 7 zile ${f[0].v}`);
-    if (cg) lines.push(`Capitalizare crypto ${fmtUsd(cg.mcap)} (${fmtPct(cg.chg)} 24h), dominanța BTC ${fmtPct(cg.btc, 1, false)}`);
-    if (t) { const top = await API.topSymbols(60, 'crypto').catch(() => []); const rows = top.map((s) => ({ s, ...t.get(s) })).filter((r) => isNum(r.chg)).sort((a, b) => b.chg - a.chg); lines.push('Cele mai mari creșteri 24h: ' + rows.slice(0, 6).map((r) => `${baseOf(r.s)} ${fmtPct(r.chg, 1)}`).join(', ')); lines.push('Cele mai mari scăderi 24h: ' + rows.slice(-6).reverse().map((r) => `${baseOf(r.s)} ${fmtPct(r.chg, 1)}`).join(', ')); }
+    if (cg) lines.push(`Capitalizare crypto ${fmtUsd(cg.mcap)} (${fmtPct(cg.chg)} 24h), dominanța BTC ${fmtPct(cg.btc, 1, false)}, ETH ${fmtPct(cg.eth, 1, false)}`);
+    if (t && ms) {
+      const rows = (cat) => ms.filter((m) => m.cat === cat && !/^(USDC|FDUSD|BUSD|TUSD|USDP|DAI)$/.test(m.base)).map((m) => ({ m, x: t.get(m.sym) })).filter((r) => r.x && isNum(r.x.chg) && r.x.qv > 0).sort((a, b) => b.x.qv - a.x.qv);
+      const it = (r) => `${r.m.base}${CMD_NAME[r.m.base] ? ' (' + CMD_NAME[r.m.base] + ')' : ''} ${fmtP(r.x.last, r.m.pd)} (${fmtPct(r.x.chg, 1)})`;
+      const ch = (r) => `${r.m.base} ${fmtPct(r.x.chg, 1)}`;
+      const cr = rows('crypto');
+      if (cr.length) {
+        lines.push(`Crypto — primele ${Math.min(40, cr.length)} din ${cr.length} după volum (preț, variație 24h): ` + cr.slice(0, 40).map(it).join(' · '));
+        const liq = cr.slice(0, 150), up = liq.filter((r) => r.x.chg > 0).length, s = [...liq].sort((a, b) => b.x.chg - a.x.chg);
+        lines.push(`Lărgimea pieței (top ${liq.length} crypto): ${up} pe plus, ${liq.length - up} pe minus, variația mediană ${fmtPct(median(liq.map((r) => r.x.chg)), 2)}`);
+        lines.push('Cele mai mari creșteri 24h: ' + s.slice(0, 8).map(ch).join(', ')); lines.push('Cele mai mari scăderi 24h: ' + s.slice(-8).reverse().map(ch).join(', '));
+        if (pm) { const fr = liq.slice(0, 100).map((r) => ({ b: r.m.base, fr: pm.get(r.m.sym)?.fr })).filter((r) => isNum(r.fr)).sort((a, b) => a.fr - b.fr); const fs = (r) => `${r.b} ${(r.fr * 100).toFixed(3)}%`; if (fr.length > 8) lines.push(`Funding (top 100 crypto, pe perioadă): cel mai negativ ${fr.slice(0, 4).map(fs).join(', ')}; cel mai pozitiv ${fr.slice(-4).reverse().map(fs).join(', ')}`); }
+      }
+      for (const [cat, n] of [['stocks', 15], ['metals', 8], ['indices', 10], ['forex', 4]]) { const r = rows(cat); if (r.length) lines.push(`${CAT_LABEL[cat]} — primele ${Math.min(n, r.length)} din ${r.length} după volum: ` + r.slice(0, n).map(it).join(' · ')); }
+    }
     const l1 = LiqFeed.stats(HOUR), l24 = LiqFeed.stats(DAY); lines.push(`Lichidări (de la deschiderea aplicației): 1h ${fmtUsd(l1.L + l1.S)} (long ${fmtUsd(l1.L)}), 24h ${fmtUsd(l24.L + l24.S)}`);
     const sig = Bots.signals.slice(0, 5); if (sig.length) lines.push('Ultimele semnale ale boților mei: ' + sig.map((s) => `[${fmtAgo(s.t)}] ${s.title}`).join(' | '));
     return lines.join('\n');
@@ -10458,12 +10475,9 @@ const AI = (() => {
   function portfolioCtx() { const st = Paper.st, s = Paper.stats(); const ps = Object.values(st.pos); const hold = LS.get('holdings', []); const tb = TBots.summary(); return ['PORTOFOLIUL MEU', `Cont paper: equity ${fmtMoney(Paper.equity())}, depuneri ${fmtMoney(st.deposits)}, ${s.n} tranzacții închise, win ${fmtPct(s.win, 0, false)}, PnL realizat ${fmtMoney(s.net)}`, ...ps.map((p) => `Poziție: ${p.sym} ${p.side} ${p.lev}x, intrare ${fmtP(p.entry)}, PnL ${fmtMoney(Paper.upnl(p))}`), tb.n ? `Boți de trading: ${tb.on} activi din ${tb.n}, capital ${fmtMoney(tb.alloc, 0)}, PnL ${fmtMoney(tb.pnl)}` : '', hold.length ? 'Holdings spot: ' + hold.map((h) => `${h.q} ${h.a}${h.c ? ' (cost ' + h.c + ')' : ''}`).join(', ') : ''].filter(Boolean).join('\n'); }
   async function buildCtx(text) {
     if (isSp()) return SPAI.ctx(text, ctxOn);
-    const parts = []; const sym = Terminal.sym || LS.get('term:sym', 'BTCUSDT');
-    await ensureMarkets(); const mentioned = [...new Set((text.toUpperCase().match(/\$?\b[A-Z0-9]{2,10}\b/g) || []).map((w) => w.replace('$', '')).filter((w) => MKT.has(w + 'USDT') && !['THE', 'AND', 'ARE', 'CE', 'PE', 'LA', 'DE', 'UN', 'SI', 'IN', 'AI', 'TP', 'SL', 'OI', 'RSI', 'DCA', 'ETF'].includes(w)).map((w) => w + 'USDT'))].slice(0, 2);
-    const syms = [...new Set([...(ctxOn.market ? [sym] : []), ...mentioned])];
-    for (const s of syms) parts.push(await marketCtx(s, Terminal.tf));
-    if (ctxOn.overview) parts.push(await overviewCtx()); if (ctxOn.portfolio) parts.push(portfolioCtx());
-    return parts.join('\n\n');
+    await ensureMarkets(); const syms = Agent.mentions(text, 3); // markets named in the question (SOL, bitcoin, aur, Tesla…) get their full detail
+    const [ov, ...mkts] = await Promise.all([ctxOn.overview ? overviewCtx().catch(() => '') : '', ...syms.map((s) => marketCtx(s).catch(() => ''))]);
+    return [ov, ctxOn.portfolio ? portfolioCtx() : '', ...mkts].filter(Boolean).join('\n\n');
   }
 
   /* ---------- chat drawer (agent) ---------- */
@@ -10476,7 +10490,7 @@ const AI = (() => {
     worldUI();
     $('#aiX', dr).onclick = () => toggle(false); $('#aiClr', dr).onclick = () => { if (busy) ctrl?.abort(); hist = []; LS.set(histKey(histW), hist); renderMsgs(); };
     $('#aiWide', dr).onclick = () => { dr.classList.toggle('wide'); LS.set('ai:wide', dr.classList.contains('wide')); };
-    $('.ai-ctx', dr).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; ctxOn[b.dataset.c] = !ctxOn[b.dataset.c]; b.classList.toggle('on', ctxOn[b.dataset.c]); };
+    $('.ai-ctx', dr).onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; ctxOn[b.dataset.c] = !ctxOn[b.dataset.c]; b.classList.toggle('on', ctxOn[b.dataset.c]); LS.set('ai:ctx', ctxOn); };
     const ta = $('#aiTxt', dr); ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
     $('#aiSend', dr).onclick = () => (busy ? ctrl?.abort() : send());
     $('#aiMsgs', dr).addEventListener('click', onMsgClick);
@@ -10487,13 +10501,12 @@ const AI = (() => {
   /* context switches, placeholder and title follow the active world */
   function worldUI() {
     if (!dr) return; const sp = isSp();
-    const btns = sp ? [['match', 'Meciul deschis'], ['bets', 'Pariurile mele'], ['value', 'Value de azi']] : [['market', 'Piața curentă'], ['overview', 'Piața generală'], ['portfolio', 'Portofoliul meu']];
+    const btns = sp ? [['match', 'Meciul deschis'], ['bets', 'Pariurile mele'], ['value', 'Value de azi']] : [['overview', 'Piața generală'], ['portfolio', 'Portofoliul meu']];
     $('.ai-ctx', dr).innerHTML = btns.map(([k, l]) => `<button data-c="${k}" class="${ctxOn[k] ? 'on' : ''}">${l}</button>`).join('');
-    $('#aiTxt', dr).placeholder = sp ? 'Întreabă despre meciuri, cote, bilete… ex: „ce pariuri cu valoare sunt azi?” (Enter trimite)' : 'Întreabă sau cere ceva… ex: „scanează crypto după funding negativ” (Enter trimite)';
+    $('#aiTxt', dr).placeholder = sp ? 'Întreabă despre meciuri, cote, bilete… ex: „ce pariuri cu valoare sunt azi?” (Enter trimite)' : 'Întreabă de piață, de portofoliu sau de o monedă anume… ex: „ce zici de SOL?” (Enter trimite)';
     const h = $('.ai-h h3', dr); if (h) h.textContent = sp ? 'Ask AI · Sport' : 'Ask AI';
-    if (!sp) { const s = Terminal.sym || LS.get('term:sym', ''); const mb = $('[data-c="market"]', dr); if (s && mb) mb.textContent = 'Piața: ' + baseOf(s); }
   }
-  const SUGG = ['Care e trendul acum și unde sunt nivelurile cheie? Desenează-le pe grafic.', 'Scanează top 60 crypto: ce monede au funding negativ și open interest în creștere?', 'Fă un backtest Supertrend pe ETH 4h pe ultimele 120 de zile și spune-mi dacă merită.', 'Ce spune piața de opțiuni despre BTC săptămâna asta?', 'Care sunt cele mai importante știri de azi pentru crypto?', 'Creează un bot care mă anunță la cascade de lichidări pe top 20 crypto.'];
+  const SUGG = ['Cum arată piața acum, per total? Ce urcă și ce scade cel mai tare?', 'Cum stă portofoliul meu și ce riscuri am acum?', 'Care e trendul la ETH și unde sunt nivelurile cheie? Desenează-le pe grafic.', 'Cum se mișcă azi aurul, petrolul, acțiunile și indicii?', 'Scanează top 60 crypto: ce monede au funding negativ și open interest în creștere?', 'Fă un backtest Supertrend pe SOL 4h pe ultimele 120 de zile și spune-mi dacă merită.'];
   const stepIcon = (s) => (s.status === 'run' ? '<span class="spin sm"></span>' : s.status === 'ok' ? icon('check', 13, 'acc') : icon('x', 13, 'dn'));
   const TOOL_LABEL = { quote: 'Cotații', analyze: 'Analiză tehnică', scan: 'Screener', liquidations: 'Lichidări', options: 'Opțiuni Deribit', venues: 'Exchange-uri', macro: 'Macro', news: 'Știri', backtest: 'Backtest', chart: 'Grafic', alert: 'Alertă', signal_bot: 'Bot de semnale', trading_bot: 'Bot de trading', paper_order: 'Ordin paper', portfolio: 'Portofoliu', real_account: 'Cont real Binance', sport_matches: 'Meciuri', sport_predict: 'Analiza meciului', sport_value: 'Scanare value', sport_ticket: 'Generator de bilet', sport_slip: 'Selecție pentru bilet', sport_bets: 'Pariurile mele', sport_league: 'Ligă și clasament' };
   function stepsHTML(m) { if (!m.steps?.length) return ''; return `<div class="ai-steps">${m.steps.map((s, i) => `<details class="ai-step ${s.status}"><summary>${stepIcon(s)}<b>${esc(TOOL_LABEL[s.name] || s.name)}</b><span>${esc(s.sum || Agent.argText(s.name, s.args))}</span>${s.ms ? `<i>${(s.ms / 1000).toFixed(1)}s</i>` : ''}</summary><pre>${esc(JSON.stringify(s.args || {}, null, 1)).slice(0, 600)}${s.res ? '\n→ ' + esc(String(s.res)).slice(0, 1500) : ''}</pre></details>`).join('')}</div>`; }
@@ -10501,7 +10514,7 @@ const AI = (() => {
   function renderMsgs(streaming) {
     if (!dr) return; const box = $('#aiMsgs', dr); $('#aiProv', dr).textContent = prov().name.split(' (')[0] + (lastModel && prov().nokey ? ' · ' + lastModel : '');
     if (!hist.length && isSp()) { box.innerHTML = `<div class="msg a">Salut! Sunt analistul sportiv Orion. Văd programul și scorurile live, modelele aplicației, cotele (și cele de la zeci de case, dacă ai cheia The Odds API), forma echipelor, meciurile directe și pariurile tale. Pot să <b>caut pariuri cu valoare</b>, să analizez un meci, să construiesc un bilet la cota dorită și să-ți pregătesc selecții pe care le pui pe bilet cu un buton. Îți spun sincer și când <b>nu merită</b> să pariezi.${ready() ? '' : '<br><br><b>Configurează întâi un provider AI în <a class="acc" href="#settings">Setări</a> (există variantă gratuită, fără cheie).</b>'}</div><div class="ai-sugg">${SPAI.SUGG.map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`; return; }
-    if (!hist.length) { box.innerHTML = `<div class="msg a">Salut! Sunt agentul Orion. Văd datele live (preț, funding, open interest, top traderi, lichidări, opțiuni, știri) și pot <b>face lucruri pentru tine</b>: scanez piața, rulez backtesturi, creez alerte și boți, desenez niveluri pe grafic, propun ordine pe contul virtual.${ready() ? '' : '<br><br><b>Configurează întâi un provider AI în <a class="acc" href="#settings">Setări</a>.</b>'}</div><div class="ai-sugg">${SUGG.map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`; return; }
+    if (!hist.length) { box.innerHTML = `<div class="msg a">Salut! Sunt agentul Orion. Pornesc de la <b>piața generală</b> (toate piețele: crypto, acțiuni, aur și petrol, indici) și de la <b>portofoliul tău</b>. Când vrei o monedă sau un activ anume, scrie-l direct în întrebare (ex: SOL, aur, Tesla) și îl analizez pe el. Pot și să <b>fac lucruri pentru tine</b>: scanez piața, rulez backtesturi, creez alerte și boți, desenez niveluri pe grafic, propun ordine pe contul virtual.${ready() ? '' : '<br><br><b>Configurează întâi un provider AI în <a class="acc" href="#settings">Setări</a>.</b>'}</div><div class="ai-sugg">${SUGG.map((q) => `<button data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`; return; }
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     box.innerHTML = hist.map((m, mi) => m.role === 'user' ? `<div class="msg u">${esc(m.content).replace(/\n/g, '<br>')}</div>` : `<div class="msg a">${stepsHTML(m)}${m.content ? md(m.content) : (m.steps?.length ? '' : '<span class="typing"><i></i><i></i><i></i></span>')}${cardsHTML(m, mi)}</div>`).join('') + (streaming === '' ? '<div class="msg a"><span class="typing"><i></i><i></i><i></i></span></div>' : '');
     if (atBottom || busy) box.scrollTop = box.scrollHeight;
@@ -10595,7 +10608,30 @@ ${Object.entries(IND).filter(([, d]) => !d.ext).map(([k, d]) => `${k}(${d.params
 /* ---- 71-agent.js ---- */
 /* ===== AI agent: tool protocol, tool implementations over live data and app actions, action cards ===== */
 const Agent = (() => {
-  const ALIAS = { BITCOIN: 'BTC', XBT: 'BTC', ETHER: 'ETH', ETHEREUM: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', DOGECOIN: 'DOGE', CARDANO: 'ADA', AVALANCHE: 'AVAX', CHAINLINK: 'LINK', LITECOIN: 'LTC', GOLD: 'XAU', AUR: 'XAU', SILVER: 'XAG', ARGINT: 'XAG', TESLA: 'TSLA', NVIDIA: 'NVDA', APPLE: 'AAPL', MICROSOFT: 'MSFT', AMAZON: 'AMZN', GOOGLE: 'GOOGL', META: 'META', HYPERLIQUID: 'HYPE', PEPE: 'PEPE', SHIB: 'SHIB', BONK: 'BONK' };
+  /* asset names (English + Romanian) → Binance base ticker */
+  const ALIAS = {
+    BITCOIN: 'BTC', XBT: 'BTC', ETHER: 'ETH', ETHEREUM: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', DOGECOIN: 'DOGE', CARDANO: 'ADA', AVALANCHE: 'AVAX', CHAINLINK: 'LINK', LITECOIN: 'LTC', POLKADOT: 'DOT', TRON: 'TRX', TONCOIN: 'TON', APTOS: 'APT', ARBITRUM: 'ARB', OPTIMISM: 'OP', POLYGON: 'POL', MATIC: 'POL', COSMOS: 'ATOM', STELLAR: 'XLM', HEDERA: 'HBAR', MONERO: 'XMR', KASPA: 'KAS', INJECTIVE: 'INJ', CELESTIA: 'TIA', WORLDCOIN: 'WLD', JUPITER: 'JUP', ETHENA: 'ENA', BITTENSOR: 'TAO', UNISWAP: 'UNI', FILECOIN: 'FIL', ALGORAND: 'ALGO', SHIBA: 'SHIB', DOGWIFHAT: 'WIF', HYPERLIQUID: 'HYPE', PEPE: 'PEPE', SHIB: 'SHIB', BONK: 'BONK', FLOKI: 'FLOKI',
+    GOLD: 'XAU', AUR: 'XAU', SILVER: 'XAG', ARGINT: 'XAG', PLATINUM: 'XPT', PLATINA: 'XPT', PALLADIUM: 'XPD', PALADIU: 'XPD', CUPRU: 'COPPER', OIL: 'CL', PETROL: 'CL', TITEI: 'CL', WTI: 'CL', BRENT: 'BZ', GAZ: 'NATGAS', GAZE: 'NATGAS',
+    TESLA: 'TSLA', NVIDIA: 'NVDA', APPLE: 'AAPL', MICROSOFT: 'MSFT', AMAZON: 'AMZN', GOOGLE: 'GOOGL', ALPHABET: 'GOOGL', META: 'META', FACEBOOK: 'META', COINBASE: 'COIN', MICROSTRATEGY: 'MSTR', NETFLIX: 'NFLX', PALANTIR: 'PLTR', ROBINHOOD: 'HOOD', INTEL: 'INTC', BROADCOM: 'AVGO', ALIBABA: 'BABA', QUALCOMM: 'QCOM', ORACLE: 'ORCL', DISNEY: 'DIS', CISCO: 'CSCO', WALMART: 'WMT', JPMORGAN: 'JPM', VISA: 'V', BERKSHIRE: 'BRKB', TSMC: 'TSM', MICRON: 'MU', SANDISK: 'SNDK', PAYPAL: 'PYPL', SHOPIFY: 'SHOP', SNOWFLAKE: 'SNOW', CROWDSTRIKE: 'CRWD', SALESFORCE: 'CRM', ADOBE: 'ADBE', NIKE: 'NKE', MCDONALDS: 'MCD', COCACOLA: 'KO', PFIZER: 'PFE', MODERNA: 'MRNA', EXXON: 'XOM', GAMESTOP: 'GME', RIVIAN: 'RIVN', NOKIA: 'NOK', CIRCLE: 'CRCL',
+    'S&P': 'SPY', 'S&P500': 'SPY', SP500: 'SPY', SPX: 'SPY', NASDAQ: 'QQQ', NASDAQ100: 'QQQ', NDX: 'QQQ', RUSSELL: 'IWM',
+  };
+  /* tickers people also type in lowercase, and capitalised words that are not meant as tickers */
+  const LOWER_OK = new Set('BTC ETH SOL XRP BNB DOGE ADA AVAX DOT TRX TON SUI APT ARB OP PEPE SHIB WIF BONK FLOKI HYPE ENA ONDO TAO NEAR UNI AAVE INJ SEI TIA FIL ATOM BCH XLM HBAR ICP KAS FET WLD JUP PYTH LTC XMR POL RENDER PENGU XAU XAG TSLA NVDA AAPL MSFT AMZN GOOGL MSTR PLTR HOOD AMD NFLX SPY QQQ CRCL'.split(' '));
+  const STOP = new Set('AI TP SL OI RSI DCA ETF USD USDT USDC EMA SMA MACD ATH ATL PNL ROI APR APY CEO ATR ADX VWAP FOMC CPI FED SEC IPO NFT DEX CEX LONG SHORT BUY SELL OK NU DA CE PE LA DE UN SI IN TOP AZI ACUM BOT ALL ONE NOT OPEN ME ID IO OM AR ALT ERA SUPER HD BE KO GS MP NOW NET APP PATH TEAM COST SHOP SNOW RAM WEN TA SA MA AM ON OR IF IT IS AT TO BY OF'.split(' '));
+  /* markets named in a question: tickers in capitals or with $ (SOL, $PEPE, TSLA), popular tickers in any case (btc, eth), names in English or Romanian (bitcoin, aurul, Teslei, S&P) */
+  function mentions(text, max = 3) {
+    const out = [];
+    for (const m of String(text || '').matchAll(/\$?[\p{L}\p{N}&]+/gu)) {
+      const raw = m[0], dollar = raw[0] === '$', w = dollar ? raw.slice(1) : raw;
+      const W = w.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9&]/g, '');
+      if (W.length < 2 || W.length > 16) continue;
+      const caps = w === w.toUpperCase() && /\p{Lu}/u.test(w); let s = null;
+      for (const c of [W, W.replace(/(ULUI|UL|ULE)$/, ''), W.replace(/EI$/, 'A')]) if (ALIAS[c] && !(c === 'META' && w === w.toLowerCase())) { s = normSym(ALIAS[c]); break; }
+      if (!s && (dollar || caps || LOWER_OK.has(W)) && !STOP.has(W)) s = normSym(W);
+      if (s && !out.includes(s)) { out.push(s); if (out.length >= max) break; }
+    }
+    return out;
+  }
   function normSym(x) {
     if (!x) return null; let s = String(x).toUpperCase().replace(/[^A-Z0-9]/g, ''); if (MKT.has(s)) return s;
     s = s.replace(/(USDT|USDC|USD|PERP)$/, ''); const a = ALIAS[s] || s;
@@ -10782,7 +10818,7 @@ După acțiuni (alertă, bot, ordin propus) spune clar ce ai făcut. Nu da sfatu
     if (c.type === 'bt') { if (act === 'openbt') { LS.set('bt:cur', c.strat); LS.set('bt:cfg', { ...LS.get('bt:cfg', {}), syms: c.sym, tf: c.tf, from: localDateStr(Date.now() - c.days * DAY), to: localDateStr(Date.now()) }); location.hash = '#backtest'; if (curPage === 'backtest') route(); } if (act === 'mkbot') { const list = LS.get('strategies', []); const s = { ...c.strat, id: c.strat.id || uid() }; if (!list.some((x) => x.id === s.id)) { list.push(s); LS.set('strategies', list); } const b = TBots.make('strat', { sym: c.sym, name: (s.name + ' ' + baseOf(c.sym)).slice(0, 40) }); b.cfg.sid = s.id; b.cfg.tf = c.tf; tbotEditor(b, true, () => {}); } }
     if (c.type === 'chart' && act === 'chart') { Terminal.queueLevels(c.sym, c.lv, c.tf); location.hash = '#markets/' + c.sym; }
   }
-  return { prompt, parse, visible, exec, compact, argText, cardHTML, cardAction, normSym, findPreset, TOOLS };
+  return { prompt, parse, visible, exec, compact, argText, cardHTML, cardAction, normSym, mentions, findPreset, TOOLS };
 })();
 /* ---- 72-sp-ai.js ---- */
 /* ===== Sport AI: honest betting-analyst prompt, full match context (model · market · odds movement · form · H2H · table ·
