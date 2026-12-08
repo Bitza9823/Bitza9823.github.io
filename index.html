@@ -10467,7 +10467,7 @@ const AI = (() => {
         if (pm) { const fr = liq.slice(0, 100).map((r) => ({ b: r.m.base, fr: pm.get(r.m.sym)?.fr })).filter((r) => isNum(r.fr)).sort((a, b) => a.fr - b.fr); const fs = (r) => `${r.b} ${(r.fr * 100).toFixed(3)}%`; if (fr.length > 8) lines.push(`Funding (top 100 crypto, pe perioadă): cel mai negativ ${fr.slice(0, 4).map(fs).join(', ')}; cel mai pozitiv ${fr.slice(-4).reverse().map(fs).join(', ')}`); }
       }
       for (const [cat, n] of [['stocks', 15], ['metals', 8], ['indices', 10], ['forex', 4]]) { const r = rows(cat); if (r.length) lines.push(`${CAT_LABEL[cat]} — primele ${Math.min(n, r.length)} din ${r.length} după volum: ` + r.slice(0, n).map(it).join(' · ')); }
-    }
+    } else lines.push('ATENȚIE: prețurile live nu sunt disponibile acum. Spune-mi asta și nu da prețuri din memorie.');
     const l1 = LiqFeed.stats(HOUR), l24 = LiqFeed.stats(DAY); lines.push(`Lichidări (de la deschiderea aplicației): 1h ${fmtUsd(l1.L + l1.S)} (long ${fmtUsd(l1.L)}), 24h ${fmtUsd(l24.L + l24.S)}`);
     const sig = Bots.signals.slice(0, 5); if (sig.length) lines.push('Ultimele semnale ale boților mei: ' + sig.map((s) => `[${fmtAgo(s.t)}] ${s.title}`).join(' | '));
     return lines.join('\n');
@@ -10611,7 +10611,7 @@ const Agent = (() => {
   /* asset names (English + Romanian) → Binance base ticker */
   const ALIAS = {
     BITCOIN: 'BTC', XBT: 'BTC', ETHER: 'ETH', ETHEREUM: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', DOGECOIN: 'DOGE', CARDANO: 'ADA', AVALANCHE: 'AVAX', CHAINLINK: 'LINK', LITECOIN: 'LTC', POLKADOT: 'DOT', TRON: 'TRX', TONCOIN: 'TON', APTOS: 'APT', ARBITRUM: 'ARB', OPTIMISM: 'OP', POLYGON: 'POL', MATIC: 'POL', COSMOS: 'ATOM', STELLAR: 'XLM', HEDERA: 'HBAR', MONERO: 'XMR', KASPA: 'KAS', INJECTIVE: 'INJ', CELESTIA: 'TIA', WORLDCOIN: 'WLD', JUPITER: 'JUP', ETHENA: 'ENA', BITTENSOR: 'TAO', UNISWAP: 'UNI', FILECOIN: 'FIL', ALGORAND: 'ALGO', SHIBA: 'SHIB', DOGWIFHAT: 'WIF', HYPERLIQUID: 'HYPE', PEPE: 'PEPE', SHIB: 'SHIB', BONK: 'BONK', FLOKI: 'FLOKI',
-    GOLD: 'XAU', AUR: 'XAU', SILVER: 'XAG', ARGINT: 'XAG', PLATINUM: 'XPT', PLATINA: 'XPT', PALLADIUM: 'XPD', PALADIU: 'XPD', CUPRU: 'COPPER', OIL: 'CL', PETROL: 'CL', TITEI: 'CL', WTI: 'CL', BRENT: 'BZ', GAZ: 'NATGAS', GAZE: 'NATGAS',
+    GOLD: 'XAU', AUR: 'XAU', SILVER: 'XAG', ARGINT: 'XAG', PLATINUM: 'XPT', PLATINA: 'XPT', PALLADIUM: 'XPD', PALADIU: 'XPD', CUPRU: 'COPPER', OIL: 'CL', PETROL: 'CL', TITEI: 'CL', WTI: 'CL', BRENT: 'BZ', GAZ: 'NATGAS', GAZE: 'NATGAS', GAZELE: 'NATGAS',
     TESLA: 'TSLA', NVIDIA: 'NVDA', APPLE: 'AAPL', MICROSOFT: 'MSFT', AMAZON: 'AMZN', GOOGLE: 'GOOGL', ALPHABET: 'GOOGL', META: 'META', FACEBOOK: 'META', COINBASE: 'COIN', MICROSTRATEGY: 'MSTR', NETFLIX: 'NFLX', PALANTIR: 'PLTR', ROBINHOOD: 'HOOD', INTEL: 'INTC', BROADCOM: 'AVGO', ALIBABA: 'BABA', QUALCOMM: 'QCOM', ORACLE: 'ORCL', DISNEY: 'DIS', CISCO: 'CSCO', WALMART: 'WMT', JPMORGAN: 'JPM', VISA: 'V', BERKSHIRE: 'BRKB', TSMC: 'TSM', MICRON: 'MU', SANDISK: 'SNDK', PAYPAL: 'PYPL', SHOPIFY: 'SHOP', SNOWFLAKE: 'SNOW', CROWDSTRIKE: 'CRWD', SALESFORCE: 'CRM', ADOBE: 'ADBE', NIKE: 'NKE', MCDONALDS: 'MCD', COCACOLA: 'KO', PFIZER: 'PFE', MODERNA: 'MRNA', EXXON: 'XOM', GAMESTOP: 'GME', RIVIAN: 'RIVN', NOKIA: 'NOK', CIRCLE: 'CRCL',
     'S&P': 'SPY', 'S&P500': 'SPY', SP500: 'SPY', SPX: 'SPY', NASDAQ: 'QQQ', NASDAQ100: 'QQQ', NDX: 'QQQ', RUSSELL: 'IWM',
   };
@@ -10626,7 +10626,7 @@ const Agent = (() => {
       const W = w.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9&]/g, '');
       if (W.length < 2 || W.length > 16) continue;
       const caps = w === w.toUpperCase() && /\p{Lu}/u.test(w); let s = null;
-      for (const c of [W, W.replace(/(ULUI|UL|ULE)$/, ''), W.replace(/EI$/, 'A')]) if (ALIAS[c] && !(c === 'META' && w === w.toLowerCase())) { s = normSym(ALIAS[c]); break; }
+      for (const c of [W, W.replace(/(ULUI|UL|ULE)$/, ''), W.replace(/EI$/, 'A')]) if (ALIAS[c] && !((c === 'META' || c === 'VISA') && w === w.toLowerCase())) { s = normSym(ALIAS[c]); break; }
       if (!s && (dollar || caps || LOWER_OK.has(W)) && !STOP.has(W)) s = normSym(W);
       if (s && !out.includes(s)) { out.push(s); if (out.length >= max) break; }
     }
