@@ -1,0 +1,41 @@
+# Ulise · scannerul rulează la 5 minute (cel mai des cât permite GitHub) și pune rezultatul pe ramura ulise-data
+name: Ulise
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ulise/scan.mjs', '.github/workflows/ulise.yml']
+permissions:
+  contents: write
+concurrency:
+  group: ulise
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Starea de la scanarea trecută
+        run: |
+          mkdir -p out
+          { git fetch --depth=1 origin ulise-data && git show FETCH_HEAD:state.json > out/state.json; } || echo '{}' > out/state.json
+      - name: Scanare
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node ulise/scan.mjs out
+      - name: Publică rezultatele
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b ulise-data
+          git add data.json state.json
+          git -c user.name=Ulise -c user.email=ulise@localhost.invalid commit -q -m "Ulise $(date -u +%FT%TZ)"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ulise-data
