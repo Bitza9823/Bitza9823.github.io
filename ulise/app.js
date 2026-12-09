@@ -33,6 +33,7 @@ const pc0 = (x) => Math.round(x * 100) + '%';
 const when = (t) => new Intl.DateTimeFormat('ro-RO', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(t);
 const K = () => `${S.cfg.tg}_${S.cfg.tr}`;
 const coin = (b) => D?.c.find((c) => c.b === b);
+const tpick = (b) => D?.team?.picks?.find((p) => p.b === b);
 const px = (s, d) => live.get(s)?.c ?? d;
 // „1.234,5” sau „1234.5” → 1234,5; arătăm numărul înțeles sub câmp, ca să se vadă orice greșeală
 function parsePrice(s) {
@@ -178,7 +179,7 @@ async function restPrices() {
 }
 
 /* ---------- ecranul principal: BUY în stânga, SELL în dreapta ---------- */
-function buyList() { const k = K(); return D ? D.c.filter((c) => Number.isFinite(c.P?.[k])).sort((a, b) => b.P[k] - a.P[k]) : []; }
+function buyList() { const k = K(); return D ? D.c.filter((c) => Number.isFinite(c.P?.[k])).sort((a, b) => !!tpick(b.b) - !!tpick(a.b) || b.P[k] - a.P[k]) : []; }
 const isGreen = (c) => !c.x && c.P[K()] >= Math.round(S.cfg.min * 100);
 function shell() {
   $('#app').innerHTML = `<header class="top"><button class="ic" data-act="menu" aria-label="Meniu">${MENU_SVG}</button><div class="live" id="live"><i></i><span>live</span></div></header>
@@ -189,7 +190,7 @@ let sigB = '', sigS = '', anim = true;
 function buyCard(c, i) {
   const p = c.P[K()], g = isGreen(c);
   return `<button class="card bc${g ? ' go' : ''}${anim ? ' in' : ''}" style="--i:${i}" data-act="coin" data-b="${esc(c.b)}" aria-label="${esc(c.b)}, șansă ${p}%">
-    ${g ? '<span class="tag">BUY</span>' : ''}<div class="sym">${esc(c.b)}</div><div class="nm">${esc(c.n || ' ')}</div>
+    ${g ? '<span class="tag">BUY</span>' : tpick(c.b) ? '<span class="tag tm">ECHIPA</span>' : ''}<div class="sym">${esc(c.b)}</div><div class="nm">${esc(c.n || ' ')}</div>
     <div class="pct">${p}<span>%</span></div><div class="bar"><i style="width:${p}%"></i></div>
     <div class="row"><span class="px" data-px="${esc(c.s)}">${nf(px(c.s, c.p))}</span><span data-ch="${esc(c.s)}" data-d="${c.ch}"></span></div>
     ${c.x ? `<div class="blk">${esc(c.x)}</div>` : ''}</button>`;
@@ -210,7 +211,7 @@ function renderLists() {
   const bl = $('#buyL'), sl = $('#sellL');
   if (!bl) return;
   if (!D) { bl.innerHTML = '<div class="skel"></div>'.repeat(4); sl.innerHTML = '<div class="skel"></div>'; return; }
-  const L = buyList().slice(0, 30), sb = K() + S.cfg.min + L.map((c) => c.b + c.P[K()] + isGreen(c) + c.x).join();
+  const L = buyList().slice(0, 30), sb = K() + S.cfg.min + L.map((c) => c.b + c.P[K()] + isGreen(c) + c.x + !!tpick(c.b)).join();
   if (sb !== sigB) { sigB = sb; bl.innerHTML = L.map(buyCard).join('') || '<div class="card empty">Nicio monedă analizată încă.</div>'; }
   const P = [...S.pos].reverse(), ss = S.cfg.tr + P.map((p) => p.id + posState(p) + (coin(p.b)?.r?.[0] || '')).join();
   if (ss !== sigS) { sigS = ss; sl.innerHTML = P.map(sellCard).join('') || '<div class="card empty">Apasă pe o monedă din BUY și alege „Am cumpărat”. O urmăresc aici, la fiecare secundă.</div>'; }
@@ -258,49 +259,78 @@ function sheet(title, body, { onClose } = {}) {
   document.documentElement.classList.add('shown');
   $('#app').inert = true;
   requestAnimationFrame(() => requestAnimationFrame(() => { scrim.classList.add('on'); el.classList.add('on'); }));
-  scrim.onclick = closeTop;
+  scrim.onclick = () => closeTop();
   drag(el);
   return el;
 }
-function closeTop() {
+// up: foaia aruncată în sus pleacă pe sus; fast: aruncată cu degetul, deci se închide mai repede
+function closeTop(up = false, fast = false) {
   const s = stack.pop();
   if (!s) return;
-  s.el.style.transform = '';
+  if (fast) s.el.style.transition = s.scrim.style.transition = 'transform .3s cubic-bezier(.2,.8,.2,1), opacity .3s';
+  s.scrim.style.opacity = '';
+  s.el.style.transform = up ? `translateY(${-innerHeight}px)` : '';
   s.el.classList.remove('on'); s.scrim.classList.remove('on');
-  setTimeout(() => { s.el.remove(); s.scrim.remove(); }, 520);
+  setTimeout(() => { s.el.remove(); s.scrim.remove(); }, fast ? 320 : 520);
   if (stack.length) stack[stack.length - 1].el.inert = false;
   else { document.documentElement.classList.remove('shown'); $('#app').inert = false; }
   s.onClose?.();
   s.focus?.focus?.({ preventScroll: true });
 }
 const closeAll = () => { while (stack.length) closeTop(); };
+// foaia se trage cu degetul de oriunde (sus sau jos); din conținut doar când acesta e derulat până la capăt,
+// ca derularea normală să meargă în continuare
 function drag(el) {
-  const h = el.querySelector('.sh-h');
-  let y0 = 0, dy = 0, hist = [];
-  h.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button')) return;
-    h.setPointerCapture(e.pointerId);
-    y0 = e.clientY; dy = 0; hist = [[e.timeStamp, 0]];
-    el.style.transition = 'none';
-  });
-  h.addEventListener('pointermove', (e) => {
-    if (!h.hasPointerCapture(e.pointerId)) return;
-    dy = e.clientY - y0;
-    el.style.transform = `translateY(${dy < 0 ? -rubber(-dy, el.offsetHeight) : dy}px)`;
-    hist.push([e.timeStamp, dy]);
+  const h = el.querySelector('.sh-h'), b = el.querySelector('.sh-b'), scrim = stack[stack.length - 1].scrim;
+  let y0 = 0, dy = 0, on = false, hist = [];
+  const start = (y, t) => { y0 = y; dy = 0; on = false; hist = [[t, 0]]; };
+  const move = (y, t) => {
+    dy = y - y0;
+    if (!on) { el.style.transition = 'none'; on = true; }
+    el.style.transform = `translateY(${dy}px)`;
+    scrim.style.transition = 'none'; scrim.style.opacity = String(Math.max(0, 1 - Math.abs(dy) / el.offsetHeight));
+    hist.push([t, dy]);
     if (hist.length > 5) hist.shift();
-  });
-  const end = (e) => {
-    if (!h.hasPointerCapture(e.pointerId)) return;
-    h.releasePointerCapture(e.pointerId);
-    el.style.transition = '';
+  };
+  const end = () => {
+    if (!on) return;
+    on = false;
+    el.style.transition = scrim.style.transition = '';
     const [ta, ya] = hist[0], [tb, yb] = hist[hist.length - 1], v = tb > ta ? ((yb - ya) / (tb - ta)) * 1000 : 0;
     // unde ar ajunge foaia aruncată (proiecția Apple), nu doar unde a lăsat-o degetul
-    if (dy + ((v / 1000) * 0.998) / (1 - 0.998) > el.offsetHeight * 0.35) closeTop();
-    else el.style.transform = '';
+    const to = dy + ((v / 1000) * 0.998) / (1 - 0.998), H = el.offsetHeight;
+    if (to > H * 0.35) closeTop(false, true);
+    else if (to < -H * 0.25) closeTop(true, true);
+    else { el.style.transform = ''; scrim.style.opacity = ''; }
   };
-  h.addEventListener('pointerup', end);
-  h.addEventListener('pointercancel', end);
+  // mouse (calculator): de bara de sus
+  h.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || e.target.closest('button')) return;
+    h.setPointerCapture(e.pointerId); start(e.clientY, e.timeStamp);
+  });
+  h.addEventListener('pointermove', (e) => { if (h.hasPointerCapture(e.pointerId)) move(e.clientY, e.timeStamp); });
+  const up = (e) => { if (h.hasPointerCapture(e.pointerId)) { h.releasePointerCapture(e.pointerId); end(); } };
+  h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  // deget (telefon): de oriunde din foaie
+  let ty = 0, st = 0, decided = false, mine = false;
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 1 || e.target.closest('input,textarea,select')) { mine = false; decided = true; return; }
+    ty = e.touches[0].clientY; st = b.scrollTop; decided = false; mine = false;
+    start(ty, e.timeStamp);
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    const y = e.touches[0].clientY, d = y - ty;
+    if (!decided) {
+      if (Math.abs(d) < 6) return;
+      const inBody = b.contains(e.target), atTop = b.scrollTop <= 0 && st <= 0, atEnd = b.scrollTop + b.clientHeight >= b.scrollHeight - 1;
+      mine = !inBody || (d > 0 && atTop) || (d < 0 && atEnd);
+      decided = true;
+      if (mine) start(y, e.timeStamp); // pornim de aici, ca foaia să nu sară
+    }
+    if (mine) { e.preventDefault(); move(y, e.timeStamp); }
+  }, { passive: false });
+  const tend = () => { if (mine) end(); mine = false; };
+  el.addEventListener('touchend', tend); el.addEventListener('touchcancel', tend);
 }
 
 /* ---------- paginile ---------- */
@@ -310,9 +340,14 @@ function scoreBlock(link = true) {
   return `<${link ? 'button data-act="journal"' : 'div'} class="score"><div class="lbl" style="margin:0 0 6px">Scorul lui Ulise</div><div class="big">${sc.n ? pc0(sc.w / sc.n) : '—'}</div>
     <div class="fine" style="margin:8px 0 0">${sc.n ? `${sc.w} din ${sc.n} predicții verzi au ieșit bune` : 'Încă nicio predicție verde verificată'}${link ? ' · vezi jurnalul ›' : ''}</div></${link ? 'button' : 'div'}>`;
 }
+function teamBlock(link = true) {
+  const T = D?.team, a = T?.score || { n: 0, w: 0 }, u = T?.ctl || { n: 0, w: 0 };
+  return `<${link ? 'button data-act="team"' : 'div'} class="score"><div class="lbl" style="margin:0 0 6px">Scorul Echipei</div><div class="big">${a.n ? pc0(a.w / a.n) : '—'}</div>
+    <div class="fine" style="margin:8px 0 0">${a.n ? `${a.w} din ${a.n} alegeri au ieșit bune` : 'Încă nicio alegere verificată'} · prima alegere a lui Ulise, în aceleași momente: ${u.n ? `${pc0(u.w / u.n)} (${u.w} din ${u.n})` : '—'}${link ? ' · vezi alegerile ›' : ''}</div></${link ? 'button' : 'div'}>`;
+}
 function openMenu() {
   sheet('Ulise', `<div class="grp"><button class="it" data-act="search"><span class="ico" style="background:#0a84ff">🔍</span>Caută<span class="chev">›</span></button></div>
-    ${scoreBlock()}
+    ${scoreBlock()}${teamBlock()}
     <div class="grp"><button class="it" data-act="settings"><span class="ico" style="background:#48484a">⚙️</span>Setări<span class="chev">›</span></button></div>
     ${isIOS && !standalone ? '<p class="fine">Ca să-l ai ca aplicație: în Safari apasă Partajează, apoi „Adaugă pe ecranul principal”.</p>' : ''}
     <p class="fine">${D ? `Analiză de acum ${Math.max(0, Math.round((Date.now() - D.t) / MIN))} min · ${D.stats.analyzed} monede · ${D.stats.feats} semnale fiecare` : 'Se încarcă analiza…'}</p>`);
@@ -347,6 +382,7 @@ function openCoin(b) {
   focusSym = sym; sync();
   const el = sheet(b, `<div class="hero"><div class="nm">${esc(D.nm[b] || c?.n || '')}</div><div class="p" data-px="${esc(sym)}">${nf(px(sym, c?.p ?? u?.[2]))}</div><div class="kv" data-ch="${esc(sym)}" data-d="${c?.ch ?? u?.[3]}"></div>${spark(c?.sp)}</div>
     ${c ? `${ring(p, isGreen(c))}<p class="fine" style="text-align:center">șanse să urce <b>+${S.cfg.tg}%</b> înainte să scadă ${S.cfg.tr}% de la vârf</p>` : '<p class="fine">Prea puțin volum pentru analiză (sub 1 milion $ pe zi): acolo prețul se mișcă ușor artificial.</p>'}
+    ${tpick(b) ? `<div class="team"><b>🤝 Echipa recomandă</b>${esc(tpick(b).why)}${tpick(b).sk ? `<small>Scepticul: ${esc(tpick(b).sk)}</small>` : ''}</div>` : ''}
     ${c?.x ? `<div class="warn">Nu e verde acum: ${esc(c.x)}</div>` : ''}
     ${c?.r?.length ? `<div class="warn">⚠ ${c.r.map(esc).join('<br>⚠ ')}</div>` : ''}
     ${c?.y?.length ? `<div class="lbl">De ce</div><ul class="grp why">${c.y.map(([j, d]) => `<li class="${d > 0 ? 'u' : 'd'}"><i>${d > 0 ? '↑' : '↓'}</i>${esc(D.feat[j])}<span class="chev" style="font-size:12px">${d > 0 ? 'ajută' : 'încurcă'}</span></li>`).join('')}</ul>` : ''}
@@ -400,6 +436,13 @@ function openJournal() {
     ${v ? `<div class="lbl">Testul pe trecut, pe săptămâni pe care Ulise nu le-a văzut</div><div class="grp"><div class="jr">O monedă luată la întâmplare<span class="r"><b>${pc0(v.base)}</b></span></div><div class="jr">Cele mai bune 10% după Ulise<span class="r"><b>${pc0(v.top)}</b></span></div><div class="jr">Cea mai mare șansă găsită<span class="r"><b>${pc0(v.best)}</b></span></div></div>
     <p class="fine">Pentru +${S.cfg.tg}% înainte să scadă ${S.cfg.tr}% de la vârf, din ${v.n.toLocaleString('ro-RO')} situații.${v.best < S.cfg.min ? ` Nicio situație n-a ajuns la ${pc0(S.cfg.min)}: de aceea BUY verde apare rar sau deloc.` : ''}</p>` : ''}`);
 }
+function openTeam() {
+  const T = D?.team, rows = (T?.jr || []).map((j) => `<div class="jr"><div><b>${esc(j.b)}</b><div class="nm">${when(j.t)} · +${j.tg}% / SELL ${j.tr}%</div>${j.why ? `<div class="nm">${esc(j.why)}</div>` : ''}</div><div class="r">${j.s > 0 ? '<b style="color:var(--g)">✓ a urcat</b>' : j.s < 0 ? '<b style="color:var(--r)">✗ greșită</b>' : '<span class="nm">în curs</span>'}<div class="nm">vârf ${pc(j.pk / j.e - 1)}</div></div></div>`).join('');
+  sheet('Echipa', `${teamBlock(false)}
+    ${T?.picks?.length ? `<div class="lbl">Acum recomandă</div><div class="grp">${T.picks.map((p) => `<button class="it" data-act="coin" data-b="${esc(p.b)}"><div><b>${esc(p.b)}</b><div class="nm">${esc(p.why)}</div></div><span class="chev">›</span></button>`).join('')}</div>` : `<p class="fine">${T?.t ? `Acum nu recomandă nimic: nicio monedă n-a trecut de Sceptic. Ultima discuție: ${when(T.t)}.` : 'Echipa n-a discutat încă.'}</p>`}
+    ${rows ? `<div class="lbl">Fiecare alegere și ce a urmat</div><div class="grp">${rows}</div>` : ''}
+    <p class="fine">Patru AI-uri gratuite (Cercetaș, Știri, Grafic, Sceptic) discută în spate la fiecare 30 de minute. Recomandă doar ce aprobă Scepticul. Nu e garanție și nu e sfat financiar. Tu decizi.</p>`);
+}
 function openSettings() {
   const c = S.cfg, seg = (k, vals, f) => `<div class="seg" role="group">${vals.map((v) => `<button data-act="cfg" data-k="${k}" data-v="${v}" aria-pressed="${c[k] === v}">${f(v)}</button>`).join('')}</div>`;
   const el = sheet('Setări', `<div class="lbl">Ținta: cât să urce</div>${seg('tg', D?.tgs || [3, 5, 10], (v) => `+${v}%`)}
@@ -418,7 +461,7 @@ function openSettings() {
 
 /* ---------- butoanele ---------- */
 const ACT = {
-  menu: openMenu, search: openSearch, journal: openJournal, settings: openSettings, close: closeTop,
+  menu: openMenu, search: openSearch, journal: openJournal, team: openTeam, settings: openSettings, close: () => closeTop(),
   coin: (a) => openCoin(a.dataset.b), bought: (a) => openBought(a.dataset.b), savebuy: saveBuy, sold: (a) => openSold(a.dataset.id),
   pickq: (a) => { a.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === a)); stack[stack.length - 1]?.el.pick?.(a.dataset.q); },
   confirmsold: (a) => { const p = S.pos.find((x) => x.id === a.dataset.id); S.pos = S.pos.filter((x) => x.id !== a.dataset.id); delete S.trk[a.dataset.id]; postState(); closeAll(); sync(); dirty = true; if (p) toast(`${p.b} a ieșit din SELL`, 'Nu-l mai urmăresc.'); },

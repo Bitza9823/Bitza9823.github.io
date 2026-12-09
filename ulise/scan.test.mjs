@@ -1,7 +1,7 @@
 // Verificări rapide pentru matematica scannerului: node --test ulise/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ema, rsi, trailPeak, isotonic, calib, resolve, aggregate, parseRss } from './scan.mjs';
+import { ema, rsi, trailPeak, isotonic, calib, resolve, aggregate, parseRss, parseJson } from './scan.mjs';
 
 test('media EMA: pe un preț constant rămâne prețul, înainte de perioadă nu există', () => {
   const e = ema(Array(30).fill(5), 10);
@@ -50,4 +50,9 @@ test('lumânările de o oră se adună corect în lumânări de 4 ore', () => {
 test('știrile RSS: titlu, link, sursă și dată', () => {
   const x = parseRss('<item><title><![CDATA[Bitcoin &amp; Ether rally]]></title><link>https://ex.com/a</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate><source url="x">Reuters</source></item>', 'Google News');
   assert.deepEqual(x[0], { title: 'Bitcoin & Ether rally', link: 'https://ex.com/a', src: 'Reuters', t: Date.parse('Tue, 08 Dec 2026 10:00:00 GMT') });
+});
+
+test('răspunsul AI-ului: JSON-ul se găsește și în ```json … ``` sau după text', () => {
+  assert.deepEqual(parseJson('Iată:\n```json\n{"picks":[{"b":"BTC","why":"x"}]}\n```'), { picks: [{ b: 'BTC', why: 'x' }] });
+  assert.throws(() => parseJson('niciun JSON'));
 });

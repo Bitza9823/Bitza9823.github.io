@@ -45,7 +45,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url, opt = {}, tries = 3) {
   for (let i = 1; ; i++) {
     try {
-      const r = await fetch(url, { ...opt, headers: { 'user-agent': 'Mozilla/5.0 (Ulise scanner)', ...opt.headers }, signal: AbortSignal.timeout(20000) });
+      const r = await fetch(url, { ...opt, headers: { 'user-agent': 'Mozilla/5.0 (Ulise scanner)', ...opt.headers }, signal: AbortSignal.timeout(opt.timeout || 20000) });
       if (r.ok) return r;
       if (r.status !== 429 && r.status < 500) throw Object.assign(new Error(`${r.status} ${url}`), { final: true });
       throw new Error(`${r.status} ${url}`);
@@ -414,6 +414,65 @@ async function news(st, now, bases) {
   return (st.cache.news = { t: now, items, ai: process.env.GEMINI_API_KEY ? ai.sum : null });
 }
 
+/* ---------- Echipa: 4 AI-uri gratuite care discută în spate; în aplicație apar doar rezultatele ---------- */
+// Kilo și OVH au modele gratuite fără cheie; dacă unul e ocupat, trecem la următorul
+const LLMS = [
+  ['https://api.kilo.ai/api/gateway/v1/chat/completions', 'google/gemma-4-31b-it:free'],
+  ['https://api.kilo.ai/api/gateway/v1/chat/completions', 'nvidia/nemotron-3.5-lightning:free'],
+  ['https://api.kilo.ai/api/gateway/v1/chat/completions', 'nvidia/nemotron-3-ultra-550b-a55b:free'],
+  ['https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', 'gpt-oss-120b'],
+  ['https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', 'Meta-Llama-3_3-70B-Instruct'],
+];
+export function parseJson(s) { // modelele pun uneori JSON-ul în ```json … ``` sau scriu ceva înainte
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  return JSON.parse(s.slice(a, b + 1));
+}
+async function ask(system, user, until) {
+  for (const [url, model] of LLMS) {
+    const left = until - Date.now();
+    if (left < 15000) break; // scanarea are 10 minute pe GitHub: Echipa primește cel mult 4
+    try {
+      const r = await get(url, {
+        method: 'POST', timeout: Math.min(120000, left), headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, temperature: 0.3, max_tokens: 12000, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+      }, 1);
+      return parseJson((await r.json()).choices[0].message.content);
+    } catch (e) { console.log('Echipa', model, e.message); }
+  }
+  return null;
+}
+const ROLES = 'Ești o echipă de analiști crypto care lucrează împreună: Cercetașul alege monedele cu mișcarea cea mai promițătoare, '
+  + 'Analistul de știri verifică dacă știrile și lumea susțin mișcarea, Analistul de grafice verifică graficul și riscul. '
+  + 'Fiți exigenți: e mai bine nicio monedă decât una slabă.';
+const SKEPTIC = 'Ești Scepticul echipei. Treaba ta e să găsești motivele pentru care fiecare cumpărare propusă ar pierde bani '
+  + '(trend slab, știri rele, Bitcoin în scădere, eveniment important aproape, monedă care a urcat deja prea mult). '
+  + 'Aprobi doar ce rezistă criticii tale.';
+// rulează cel mult o dată la 30 de minute; ce discută echipa rămâne pe server, aplicația primește doar alegerile finale
+async function team(st, now, cands, ctx, cfg) {
+  const T = (st.team ||= { t: 0, picks: [] });
+  if (now - T.t < 30 * MIN || !cands.length) return null;
+  const until = Date.now() + 4 * MIN;
+  const brief = `Regula: cumpărăm doar dacă moneda poate urca +${cfg.tg}% înainte să scadă ${cfg.tr}% de la cel mai înalt punct.\n`
+    + `Piața: ${ctx}\nMonede (șansa e modelul statistic al lui Ulise, din trecut):\n`
+    + cands.map((c) => `- ${c.b} (${c.n || c.b}): preț ${c.p}, 24h ${pct(c.ch)}, șansă ${c.chance}%, ajută: ${c.up || '—'}; încurcă: ${c.dn || '—'}`
+      + `${c.r.length ? `; riscuri: ${c.r.join('; ')}` : ''}${c.news.length ? `; știri: ${c.news.join(' | ')}` : ''}`).join('\n');
+  const prop = await ask(ROLES, `${brief}\n\nAlegeți cel mult 3 monede de cumpărat acum (sau niciuna). Răspundeți doar cu JSON: `
+    + '{"picks":[{"b":"BTC","why":"motivul, o propoziție simplă în română"}]}', until);
+  if (!prop) return null; // niciun AI n-a răspuns: păstrăm alegerile de data trecută și reîncercăm la scanarea următoare
+  T.t = now;
+  const picks = (Array.isArray(prop.picks) ? prop.picks : []).filter((p) => cands.some((c) => c.b === p?.b)).slice(0, 3);
+  let ok = [];
+  if (picks.length) {
+    const sk = await ask(SKEPTIC, `${brief}\n\nEchipa propune:\n${picks.map((p) => `- ${p.b}: ${p.why}`).join('\n')}\n\nPentru fiecare, spune dacă rezistă. `
+      + 'Răspunde doar cu JSON: {"v":[{"b":"BTC","ok":true,"why":"de ce, o propoziție simplă în română"}]}', until);
+    const v = (b) => (Array.isArray(sk?.v) ? sk.v : []).find((x) => x?.b === b);
+    ok = picks.filter((p) => v(p.b)?.ok === true).map((p) => ({ b: p.b, why: String(p.why || '').slice(0, 200), sk: String(v(p.b).why || '').slice(0, 200) }));
+  }
+  T.picks = ok;
+  console.log(`Echipa: ${picks.length} propuse, ${ok.length} aprobate de Sceptic`);
+  return ok;
+}
+
 /* ---------- calendar economic + frică/lăcomie ---------- */
 const EVENTS = [
   [/federal funds rate|fomc statement/i, 'Decizia Fed pe dobândă'], [/fomc press/i, 'Conferința Fed'], [/fomc.*minutes/i, 'Minutele Fed'],
@@ -606,6 +665,33 @@ async function main() {
   st.jr = st.jr.slice(-300);
   const done = st.jr.filter((j) => j.s);
 
+  // Echipa: discută în spate cele mai bune 8 monede după Ulise. Ca s-o comparăm cinstit, la fiecare discuție notăm
+  // și prima alegere a lui Ulise (uj); ambele jurnale se verifică singure pe prețurile care urmează
+  st.tj ||= []; st.uj ||= [];
+  const cands = coins.filter((c) => !c.x).slice(0, 8).map((c) => ({
+    b: c.b, n: c.n, p: c.p, ch: c.ch, chance: c.P[K0], r: c.r, news: c.news.map((n) => n.title),
+    up: c.y.filter(([, d]) => d > 0).map(([j]) => FEAT[j].toLowerCase()).join(', '), dn: c.y.filter(([, d]) => d < 0).map(([j]) => FEAT[j].toLowerCase()).join(', '),
+  }));
+  const ctx = `Bitcoin ${pct(uni.find((e) => e.b === 'BTC')?.ch || 0)} în 24h și ${pct(btc4)} în 4h; frică/lăcomie ${fg.now ? `${fg.now.v} (${fg.now.l})` : 'necunoscut'}`
+    + `${evNear ? `; în mai puțin de o oră: ${evNear.title}` : ''}${nw.ai ? `; lumea azi: ${nw.ai}` : ''}`;
+  const tp = await team(st, now, cands, ctx, cfg);
+  const open = (jr, b, extra) => {
+    const f = fBy.get(b);
+    if (f && !jr.some((j) => j.b === b && !j.s)) jr.push({ b, t: f.t[f.t.length - 1] + HOUR, e: f.c[f.c.length - 1], tg: cfg.tg, tr: cfg.tr, s: 0, ...extra });
+  };
+  if (tp) {
+    for (const p of tp) open(st.tj, p.b, { why: p.why });
+    if (cands[0]) open(st.uj, cands[0].b, { p: cands[0].chance });
+  }
+  for (const jr of [st.tj, st.uj]) for (const j of jr) if (!j.s && fBy.has(j.b)) resolve(j, fBy.get(j.b), now);
+  st.tj = st.tj.slice(-300); st.uj = st.uj.slice(-300);
+  const sc = (jr) => { const d = jr.filter((j) => j.s); return { n: d.length, w: d.filter((j) => j.s > 0).length }; };
+  for (const p of tp || []) {
+    if (now - (st.notified['T:' + p.b] || 0) < 12 * HOUR) continue;
+    st.notified['T:' + p.b] = now;
+    await notify(`🤝 Echipa: BUY ${p.b}`, `${p.why} Ținta +${cfg.tg}%, SELL la ${cfg.tr}% sub vârf. Nu e garanție. Tu decizi.`, 4);
+  }
+
   // notificări BUY: o dată la 12 ore pe monedă
   for (const c of green.slice(0, 3)) {
     if (now - (st.notified[c.b] || 0) < 12 * HOUR) continue;
@@ -635,7 +721,9 @@ async function main() {
   for (const [k, t] of Object.entries(st.notified)) if (now - t > 2 * DAY) delete st.notified[k];
 
   const data = {
-    v: 2, t: now, nt: TOPIC ? 1 : 0, def: DEF, // nt: aplicația vede dacă serverul are codul de notificări, fără să-l afle tgs: TGS.map((x) => x * 100), trs: TRS.map((x) => x * 100),
+    v: 2, t: now, nt: TOPIC ? 1 : 0, def: DEF, tgs: TGS.map((x) => x * 100), trs: TRS.map((x) => x * 100), // nt: aplicația vede dacă serverul are codul de notificări, fără să-l afle
+    team: { t: st.team?.t || 0, picks: now - (st.team?.t || 0) < 2 * HOUR ? st.team.picks : [], // o recomandare veche nu mai e recomandare
+      score: sc(st.tj), ctl: sc(st.uj), jr: st.tj.slice(-60).reverse() },
     stats: { all: uni.length, liquid: liquid.length, analyzed: coins.length, rows: M.n, cut: M.cut, feats: FEAT.length },
     val: Object.fromEntries(Object.entries(M.m).map(([k, m]) => [k, m.val])),
     feat: FEAT, c: coins,

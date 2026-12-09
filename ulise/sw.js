@@ -1,5 +1,5 @@
 // Ulise · ține aplicația și fără net. Mereu încearcă întâi varianta nouă de pe net.
-const C = 'ulise-v1';
+const C = 'ulise-v2';
 const SHELL = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
