@@ -635,7 +635,7 @@ async function main() {
   for (const [k, t] of Object.entries(st.notified)) if (now - t > 2 * DAY) delete st.notified[k];
 
   const data = {
-    v: 2, t: now, def: DEF, tgs: TGS.map((x) => x * 100), trs: TRS.map((x) => x * 100),
+    v: 2, t: now, nt: TOPIC ? 1 : 0, def: DEF, // nt: aplicația vede dacă serverul are codul de notificări, fără să-l afle tgs: TGS.map((x) => x * 100), trs: TRS.map((x) => x * 100),
     stats: { all: uni.length, liquid: liquid.length, analyzed: coins.length, rows: M.n, cut: M.cut, feats: FEAT.length },
     val: Object.fromEntries(Object.entries(M.m).map(([k, m]) => [k, m.val])),
     feat: FEAT, c: coins,

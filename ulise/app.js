@@ -334,12 +334,18 @@ function ring(p, g) {
   const r = 70, C = 2 * Math.PI * r, col = g ? 'var(--g)' : p >= 50 ? '#ffd60a' : 'var(--o)';
   return `<div class="ring" role="img" aria-label="Șansă ${p}%"><svg width="170" height="170" viewBox="0 0 170 170"><circle class="tr" cx="85" cy="85" r="${r}"/><circle class="fg" cx="85" cy="85" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C}" data-off="${C * (1 - p / 100)}" style="stroke:${col}"/></svg><div><b>${p}%</b><small>șansă</small></div></div>`;
 }
+function spark(a) {
+  if (!(a?.length > 1)) return '';
+  const lo = Math.min(...a), hi = Math.max(...a), y = (v) => (hi > lo ? 32 - ((v - lo) / (hi - lo)) * 30 : 17).toFixed(2);
+  const pts = a.map((v, i) => `${((i / (a.length - 1)) * 100).toFixed(2)},${y(v)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none" role="img" aria-label="Prețul în ultimele 48 de ore"><polyline points="${pts}" fill="none" stroke="${a[a.length - 1] >= a[0] ? 'var(--g)' : 'var(--r)'}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><div class="nm">ultimele 48 de ore</div>`;
+}
 function openCoin(b) {
   const c = coin(b), u = D?.uni.find((x) => x[0] === b);
   if (!c && !u) return;
   const q = quotesOf(b), sym = c?.s || b + (q.includes('USDT') ? 'USDT' : q[0]), bq = q.includes('EUR') ? 'EUR' : q[0], p = c?.P[K()];
   focusSym = sym; sync();
-  const el = sheet(b, `<div class="hero"><div class="nm">${esc(D.nm[b] || c?.n || '')}</div><div class="p" data-px="${esc(sym)}">${nf(px(sym, c?.p ?? u?.[2]))}</div><div class="kv" data-ch="${esc(sym)}" data-d="${c?.ch ?? u?.[3]}"></div></div>
+  const el = sheet(b, `<div class="hero"><div class="nm">${esc(D.nm[b] || c?.n || '')}</div><div class="p" data-px="${esc(sym)}">${nf(px(sym, c?.p ?? u?.[2]))}</div><div class="kv" data-ch="${esc(sym)}" data-d="${c?.ch ?? u?.[3]}"></div>${spark(c?.sp)}</div>
     ${c ? `${ring(p, isGreen(c))}<p class="fine" style="text-align:center">șanse să urce <b>+${S.cfg.tg}%</b> înainte să scadă ${S.cfg.tr}% de la vârf</p>` : '<p class="fine">Prea puțin volum pentru analiză (sub 1 milion $ pe zi): acolo prețul se mișcă ușor artificial.</p>'}
     ${c?.x ? `<div class="warn">Nu e verde acum: ${esc(c.x)}</div>` : ''}
     ${c?.r?.length ? `<div class="warn">⚠ ${c.r.map(esc).join('<br>⚠ ')}</div>` : ''}
@@ -403,7 +409,8 @@ function openSettings() {
     <div class="grp" style="padding:12px 14px;font-size:14px;line-height:1.5">1. Instalează <b>ntfy</b> din App Store.<br>2. În ntfy apasă +, scrie codul tău și abonează-te.<br>3. Apasă „Trimite o probă”.</div>
     <input class="inp" id="code" value="${esc(S.code)}" placeholder="codul tău secret" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Codul pentru notificări">
     <button class="btn n" data-act="savecode">Salvează codul</button><button class="btn l" data-act="testn">Trimite o probă</button>
-    <p class="fine">Codul e secret: cine îl știe îți poate citi notificările.</p>`);
+    <p class="fine">Codul e secret: cine îl știe îți poate citi notificările.</p>
+    ${D ? `<p class="fine">${D.nt ? '✓ Serverul are codul: îți trimite notificări și cu telefonul închis.' : 'Serverul nu are încă codul: până îl pui pe GitHub, notificările vin doar cât e aplicația deschisă.'}</p>` : ''}`);
   const r = $('#min', el);
   r.addEventListener('input', () => ($('#minv', el).textContent = r.value + '%'));
   r.addEventListener('change', () => { S.cfg.min = +r.value / 100; postState(); dirty = true; });
