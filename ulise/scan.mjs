@@ -308,7 +308,7 @@ export function predict(M, k, x) {
   for (let j = 0; j < d; j++) s += w[j + 1] * q[j];
   // de ce: cât schimbă fiecare semnal șansa față de o monedă obișnuită
   const why = q.map((v, j) => [j, Math.round((sigm(s) - sigm(s - w[j + 1] * v)) * 1000) / 10]).filter(([, p]) => Math.abs(p) >= 0.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 5);
-  return { p: calib(kn, sigm(s)), why };
+  return { p: calib(kn, sigm(s)), raw: sigm(s), why }; // raw: scorul fin, doar pentru ordinea din BUY
 }
 
 /* ---------- Binance ---------- */
@@ -629,7 +629,8 @@ async function main() {
     const { e, f } = x, i = f.c.length - 1, mk = mkAt(f.t[i]), fx = mk && feats(f, i, mk);
     if (!fx) continue;
     const P = {}, bad = badNews(e.b);
-    for (const k of Object.keys(M.m)) P[k] = Math.round(predict(M, k, fx).p * 100);
+    const R = {}; // ordinea fină în interiorul aceluiași procent
+    for (const k of Object.keys(M.m)) { const q = predict(M, k, fx); P[k] = Math.round(q.p * 100); R[k] = Math.round(q.raw * 1e4); }
     const { why } = predict(M, K0, fx);
     const r = [];
     if (f.c[i] < f.e20[i] && f.mh[i] < 0 && f.e20[i] < f.e50[i]) r.push('graficul pe o oră s-a întors în jos');
@@ -640,13 +641,13 @@ async function main() {
     const block = bad ? 'știre gravă' : evNear ? `${evNear.title} la ${hhmm(evNear.t)}` : 0;
     const c = {
       b: e.b, n: NAMES[e.b] || '', s: e.ref, q: QUOTES.filter((q) => e.q[q]).map((q) => QCODE[q]).join(''), p: sig(e.p), ch: r4(e.ch),
-      P, y: why, r, x: block, sp: x.spark,
+      P, R, y: why, r, x: block, sp: x.spark,
       news: (byCoin.get(e.b) || []).slice(0, 3).map(({ title, link, src, t, s }) => ({ title, link, src, t, s })),
     };
     coins.push(c);
     if (!block && P[K0] / 100 >= cfg.min) green.push(c);
   }
-  coins.sort((a, b) => b.P[K0] - a.P[K0]);
+  coins.sort((a, b) => b.P[K0] - a.P[K0] || b.R[K0] - a.R[K0]);
 
   // pozițiile utilizatorului (SELL și ⚠️), înaintea notificărilor BUY, fiindcă sunt mai urgente
   if (ps) {

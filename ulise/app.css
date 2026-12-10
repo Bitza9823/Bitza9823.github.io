@@ -39,6 +39,7 @@ html.shown #app{transform:scale(.93) translateY(8px);border-radius:22px;filter:b
 .pl.p{color:var(--g)}.pl.m{color:var(--r)}
 .kv{font-size:12px;color:var(--t2);margin-top:3px;font-variant-numeric:tabular-nums}.kv b{color:#fff;font-weight:600}
 .tag.tm{background:var(--b);color:#fff}
+.tag.rk{background:var(--c3);color:#fff}
 .team{margin:12px 0;padding:12px 14px;border-radius:14px;background:rgba(10,132,255,.14);font-size:14px;line-height:1.4}
 .team b{display:block;margin-bottom:4px;color:#64b5ff}.team small{display:block;margin-top:6px;color:var(--t2);font-size:12.5px}
 .warn{margin-top:8px;font-size:11.5px;line-height:1.3;color:var(--o);background:rgba(255,159,10,.12);border-radius:10px;padding:6px 8px}

@@ -132,7 +132,7 @@ const live = new Map();
 let ws = null, wsI = 0, subs = new Set(), lastMsg = 0, lastRest = 0, restOk = 0, retry = 0, msgId = 1, focusSym = null, dirty = true;
 function wanted() {
   const w = new Set();
-  for (const c of buyList().slice(0, 30)) w.add(c.s.toLowerCase() + '@miniTicker');
+  for (const c of shown()) w.add(c.s.toLowerCase() + '@miniTicker');
   for (const p of S.pos) { w.add(p.s.toLowerCase() + '@miniTicker'); w.add(p.s.toLowerCase() + '@kline_1s'); }
   if (focusSym) w.add(focusSym.toLowerCase() + '@miniTicker');
   return w;
@@ -179,7 +179,10 @@ async function restPrices() {
 }
 
 /* ---------- ecranul principal: BUY în stânga, SELL în dreapta ---------- */
-function buyList() { const k = K(); return D ? D.c.filter((c) => Number.isFinite(c.P?.[k])).sort((a, b) => !!tpick(b.b) - !!tpick(a.b) || b.P[k] - a.P[k]) : []; }
+function buyList() { const k = K(); return D ? D.c.filter((c) => Number.isFinite(c.P?.[k])).sort((a, b) => !!tpick(b.b) - !!tpick(a.b) || b.P[k] - a.P[k] || (b.R?.[k] || 0) - (a.R?.[k] || 0)) : []; }
+// BUY arată doar ce merită urmărit: recomandările Echipei + primele 5 după Ulise, numerotate
+const TOP = 5;
+const shown = () => { const L = buyList(); return L.filter((c, i) => tpick(c.b) || i < TOP + L.filter((x) => tpick(x.b)).length).slice(0, TOP + 3); };
 const isGreen = (c) => !c.x && c.P[K()] >= Math.round(S.cfg.min * 100);
 function shell() {
   $('#app').innerHTML = `<header class="top"><button class="ic" data-act="menu" aria-label="Meniu">${MENU_SVG}</button><div class="live" id="live"><i></i><span>live</span></div></header>
@@ -187,10 +190,10 @@ function shell() {
   <section class="col sell" aria-label="SELL"><h2>SELL <small id="ns"></small></h2><div class="list" id="sellL"></div></section></main>`;
 }
 let sigB = '', sigS = '', anim = true;
-function buyCard(c, i) {
+function buyCard(c, i, rk = i) {
   const p = c.P[K()], g = isGreen(c);
   return `<button class="card bc${g ? ' go' : ''}${anim ? ' in' : ''}" style="--i:${i}" data-act="coin" data-b="${esc(c.b)}" aria-label="${esc(c.b)}, șansă ${p}%">
-    ${g ? '<span class="tag">BUY</span>' : tpick(c.b) ? '<span class="tag tm">ECHIPA</span>' : ''}<div class="sym">${esc(c.b)}</div><div class="nm">${esc(c.n || ' ')}</div>
+    ${g ? '<span class="tag">BUY</span>' : tpick(c.b) ? '<span class="tag tm">ECHIPA</span>' : `<span class="tag rk">#${rk + 1}</span>`}<div class="sym">${esc(c.b)}</div><div class="nm">${esc(c.n || ' ')}</div>
     <div class="pct">${p}<span>%</span></div><div class="bar"><i style="width:${p}%"></i></div>
     <div class="row"><span class="px" data-px="${esc(c.s)}">${nf(px(c.s, c.p))}</span><span data-ch="${esc(c.s)}" data-d="${c.ch}"></span></div>
     ${c.x ? `<div class="blk">${esc(c.x)}</div>` : ''}</button>`;
@@ -211,8 +214,8 @@ function renderLists() {
   const bl = $('#buyL'), sl = $('#sellL');
   if (!bl) return;
   if (!D) { bl.innerHTML = '<div class="skel"></div>'.repeat(4); sl.innerHTML = '<div class="skel"></div>'; return; }
-  const L = buyList().slice(0, 30), sb = K() + S.cfg.min + L.map((c) => c.b + c.P[K()] + isGreen(c) + c.x + !!tpick(c.b)).join();
-  if (sb !== sigB) { sigB = sb; bl.innerHTML = L.map(buyCard).join('') || '<div class="card empty">Nicio monedă analizată încă.</div>'; }
+  const L = shown(), sb = K() + S.cfg.min + L.map((c) => c.b + c.P[K()] + isGreen(c) + c.x + !!tpick(c.b)).join();
+  if (sb !== sigB) { sigB = sb; bl.innerHTML = L.map((c, i, a) => buyCard(c, i, i - a.filter((x) => tpick(x.b)).length)).join('') || '<div class="card empty">Nicio monedă analizată încă.</div>'; }
   const P = [...S.pos].reverse(), ss = S.cfg.tr + P.map((p) => p.id + posState(p) + (coin(p.b)?.r?.[0] || '')).join();
   if (ss !== sigS) { sigS = ss; sl.innerHTML = P.map(sellCard).join('') || '<div class="card empty">Apasă pe o monedă din BUY și alege „Am cumpărat”. O urmăresc aici, la fiecare secundă.</div>'; }
   const ng = L.filter(isGreen).length;
